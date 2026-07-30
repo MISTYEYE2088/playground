@@ -1,0 +1,87 @@
+name: Build & ship tarball
+
+# Builds the self-contained LanguageTool HTTPS server tar.gz.
+#   * Push a tag like v1.0.0  -> publishes a GitHub Release with the tarball attached.
+#   * Run manually (Actions tab) -> uploads the tarball as a downloadable build artifact,
+#     and optionally publishes a Release if you fill in "release_tag".
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to publish a Release (e.g. v1.0.0). Leave blank to only produce a build artifact.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ship-tarball-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential unzip git curl ca-certificates file coreutils
+
+      # Cache the large downloads (LanguageTool zip + fastText model) between runs.
+      # Key is tied to build.sh so it invalidates when the pinned versions change.
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: downloads
+          key: lt-downloads-${{ hashFiles('build.sh') }}
+
+      - name: Build tarball
+        run: bash build.sh
+
+      - name: Compute checksum
+        id: pkg
+        run: |
+          set -euo pipefail
+          file="$(ls dist/*.tar.gz)"
+          sha256sum "$file" | tee "${file}.sha256"
+          echo "file=${file}" >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "${file}" .tar.gz)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/') || github.event.inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.release_tag }}"
+          if [ -z "${tag}" ]; then
+            tag="${GITHUB_REF_NAME}"
+          fi
+          echo "Publishing release for tag: ${tag}"
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            gh release upload "${tag}" dist/*.tar.gz dist/*.sha256 --clobber
+          else
+            gh release create "${tag}" dist/*.tar.gz dist/*.sha256 \
+              --title "${tag}" \
+              --notes "LanguageTool 6.6 HTTPS server deployable (nginx TLS + fastText). See README for deploy steps." \
+              --generate-notes
+          fi

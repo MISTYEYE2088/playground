@@ -5,7 +5,25 @@ Build a **self-contained `tar.gz`** that deploys the
 on a small VPS behind an **nginx TLS reverse proxy**, with **fastText** language
 detection. Target: 1 vCPU / 2 GB RAM / 20 GB disk, Debian 13, existing SSL cert.
 
-## Build the bundle
+## Get the tarball
+
+### From GitHub (recommended — no local build)
+
+The [`Build & ship tarball`](.github/workflows/release.yml) workflow builds it in CI:
+
+- **Tagged release:** push a tag and a GitHub Release is created with the
+  `.tar.gz` (+ `.sha256`) attached:
+
+  ```bash
+  git tag v1.0.0 && git push origin v1.0.0
+  # -> Releases page has languagetool-server-6.6-linux-x64.tar.gz
+  ```
+
+- **Manual run:** Actions tab → *Build & ship tarball* → *Run workflow*. The
+  tarball is uploaded as a downloadable build artifact (fill in `release_tag` to
+  also publish a Release).
+
+### Build locally
 
 Host needs: `bash curl unzip git g++ make tar sha256sum` (+ internet).
 
