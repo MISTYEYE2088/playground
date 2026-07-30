@@ -21,7 +21,9 @@ languagetool-server/
 └── SHA256SUMS
 ```
 
-The JRE is **not** bundled — `install.sh` installs `openjdk-17-jre-headless` via apt.
+The JRE is **not** bundled — `install.sh` installs a Java 17+ JRE via apt
+(`openjdk-17-jre-headless`, or `openjdk-21-jre-headless` on Debian 13, which has
+dropped 17). Any already-installed Java 17+ is detected and reused.
 
 ## Quick start (on the VPS, as root)
 

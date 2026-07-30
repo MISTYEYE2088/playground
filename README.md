@@ -48,7 +48,8 @@ sudo ./install.sh \
   --key    /etc/ssl/uscn2.12888888.xyz/private.key
 ```
 
-`install.sh` apt-installs `openjdk-17-jre-headless` + `nginx`, deploys to
+`install.sh` apt-installs a Java 17+ JRE (`openjdk-17`, or `openjdk-21` on
+Debian 13 where 17 is gone) + `nginx`, deploys to
 `/opt/languagetool`, writes a systemd service (LanguageTool on `127.0.0.1:8081`),
 configures the nginx TLS vhost (public port **9443**, since 443/8443/8080 are
 occupied), creates a 2 GB swapfile, and health-checks the endpoint.

@@ -31,5 +31,8 @@ itself — the deliverable is the tarball produced by `build.sh`.
   the VPS (public HTTPS defaults to **9443**); RAM budget is ~1 GB (hence
   `-Xmx512m` + SerialGC + capped metaspace; the JVM RSS measures ~700 MB under
   load, spikes lean on swap); no n-grams (they need 4 GB+ RAM / ~15 GB disk).
-- The JRE is intentionally **not** bundled — `install.sh` apt-installs
-  `openjdk-17-jre-headless` on the target (LanguageTool 6.6 requires Java 17+).
+- The JRE is intentionally **not** bundled — `install.sh` apt-installs a Java
+  17+ JRE (LanguageTool 6.6 requires Java 17+). Debian 13 (trixie) dropped
+  `openjdk-17`, so the installer detects any existing Java >= 17 and otherwise
+  tries `openjdk-17-jre-headless`, then `openjdk-21-jre-headless`, then
+  `default-jre-headless`.

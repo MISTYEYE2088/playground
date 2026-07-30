@@ -82,18 +82,52 @@ done
 # ---------------------------------------------------------------------------
 # 1. Dependencies
 # ---------------------------------------------------------------------------
+# LanguageTool 6.6 needs Java 17+. Debian 13 (trixie) ships openjdk-21 and has
+# dropped openjdk-17, so accept any JRE >= 17 and try multiple packages.
+java_major() { # prints the major version of a java binary, or nothing
+  local jb="$1" v major
+  [[ -x "${jb}" ]] || return 1
+  v="$("${jb}" -version 2>&1 | awk -F'"' '/version/{print $2; exit}')"
+  [[ -n "${v}" ]] || return 1
+  major="${v%%.*}"
+  [[ "${major}" == "1" ]] && major="$(printf '%s' "${v}" | cut -d. -f2)"  # 1.8 -> 8
+  printf '%s' "${major}"
+}
+find_java() { # prints path to a Java >= 17 runtime, or returns 1
+  local jb m
+  for jb in /usr/lib/jvm/java-17-openjdk*/bin/java \
+            /usr/lib/jvm/java-21-openjdk*/bin/java \
+            /usr/lib/jvm/*/bin/java \
+            "$(command -v java 2>/dev/null || true)"; do
+    m="$(java_major "${jb}" 2>/dev/null || true)"
+    if [[ -n "${m}" && "${m}" -ge 17 ]]; then printf '%s' "${jb}"; return 0; fi
+  done
+  return 1
+}
+
 if [[ "${DO_APT}" == "1" ]]; then
-  log "Installing OpenJDK 17 + nginx via apt ..."
   export DEBIAN_FRONTEND=noninteractive
+  log "Updating apt and installing nginx ..."
   apt-get update -y
-  apt-get install -y --no-install-recommends openjdk-17-jre-headless nginx ca-certificates
+  apt-get install -y --no-install-recommends nginx ca-certificates
+  if find_java >/dev/null 2>&1; then
+    log "A Java 17+ runtime is already installed; skipping JRE install."
+  else
+    log "Installing a Java 17+ JRE ..."
+    JRE_OK=""
+    for pkg in openjdk-17-jre-headless openjdk-21-jre-headless default-jre-headless; do
+      log "  trying ${pkg} ..."
+      if apt-get install -y --no-install-recommends "${pkg}"; then JRE_OK="${pkg}"; break; fi
+    done
+    [[ -n "${JRE_OK}" ]] || die "could not install a Java 17+ JRE (tried openjdk-17/21 and default-jre)."
+    log "Installed ${JRE_OK}."
+  fi
 else
   log "Skipping apt (--no-apt)."
 fi
 
-JAVA_BIN="$(ls -1 /usr/lib/jvm/java-17-openjdk*/bin/java 2>/dev/null | head -n1 || true)"
-[[ -n "${JAVA_BIN}" ]] || JAVA_BIN="$(command -v java || true)"
-[[ -n "${JAVA_BIN}" ]] || die "java not found after install."
+JAVA_BIN="$(find_java || true)"
+[[ -n "${JAVA_BIN}" ]] || die "no Java 17+ runtime found. Install one (e.g. 'apt install openjdk-21-jre-headless') or pass --no-apt after installing Java."
 log "Using Java: ${JAVA_BIN} ($("${JAVA_BIN}" -version 2>&1 | head -n1))"
 
 # ---------------------------------------------------------------------------
