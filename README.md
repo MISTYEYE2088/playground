@@ -1,1 +1,59 @@
-# playground
+# LanguageTool HTTPS server — deployable
+
+Build a **self-contained `tar.gz`** that deploys the
+[LanguageTool embedded HTTP server](https://dev.languagetool.org/http-server) (v6.6)
+on a small VPS behind an **nginx TLS reverse proxy**, with **fastText** language
+detection. Target: 1 vCPU / 2 GB RAM / 20 GB disk, Debian 13, existing SSL cert.
+
+## Build the bundle
+
+Host needs: `bash curl unzip git g++ make tar sha256sum` (+ internet).
+
+```bash
+./build.sh
+# -> dist/languagetool-server-6.6-linux-x64.tar.gz  (~358 MB)
+```
+
+`build.sh` downloads LanguageTool 6.6 (checksum-pinned) and the `lid.176.bin`
+fastText model, compiles a forward-compatible `fasttext` binary, and packages
+everything with the installer. The JRE is **not** bundled (installed via apt on
+the target).
+
+## Deploy on the VPS (as root)
+
+```bash
+tar xzf languagetool-server-6.6-linux-x64.tar.gz
+cd languagetool-server
+sudo ./install.sh \
+  --domain uscn2.12888888.xyz \
+  --cert   /etc/ssl/uscn2.12888888.xyz/fullchain.pem \
+  --key    /etc/ssl/uscn2.12888888.xyz/private.key
+```
+
+`install.sh` apt-installs `openjdk-17-jre-headless` + `nginx`, deploys to
+`/opt/languagetool`, writes a systemd service (LanguageTool on `127.0.0.1:8081`),
+configures the nginx TLS vhost (public port **9443**, since 443/8443/8080 are
+occupied), creates a 2 GB swapfile, and health-checks the endpoint.
+
+See [`deploy/BUNDLE_README.md`](deploy/BUNDLE_README.md) for all flags and
+operations, and `./install.sh --help`.
+
+## Repo layout
+
+```
+build.sh                 # produces the tarball
+deploy/install.sh        # installer shipped inside the tarball
+deploy/uninstall.sh
+deploy/templates/        # server.properties / systemd / nginx templates
+deploy/BUNDLE_README.md  # README shipped inside the tarball
+```
+
+## Design notes
+
+- **No n-grams**: the "confused words" data needs 4 GB+ RAM and ~15 GB disk, so
+  it is intentionally excluded to fit 2 GB. All other grammar/spelling/style
+  checks are active.
+- **Memory**: JVM `-Xmx512m` + SerialGC + capped metaspace keeps the resident
+  set near ~1 GB; spikes spill to swap.
+- **fastText** binary statically links libstdc++/libgcc for cross-distro
+  portability and is patched to build under modern GCC.

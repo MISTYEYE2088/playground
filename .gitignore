@@ -1,0 +1,7 @@
+# Build inputs/outputs (large binaries are downloaded/built, not committed)
+/downloads/
+/dist/
+/build/
+*.zip
+*.tar.gz
+*.bin
