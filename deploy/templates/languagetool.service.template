@@ -1,0 +1,19 @@
+[Unit]
+Description=LanguageTool HTTP server (localhost only, fronted by nginx TLS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__LT_HOME__
+# Runs as root by design on this low-importance instance (per operator request).
+ExecStart=__JAVA_BIN__ -Xms256m -Xmx__XMX__ -XX:+UseSerialGC -XX:MaxMetaspaceSize=192m \
+  -cp languagetool-server.jar org.languagetool.server.HTTPServer \
+  --config __LT_HOME__/server.properties --port __LT_PORT__ __ALLOW_ORIGIN_ARG__
+Restart=on-failure
+RestartSec=5
+# Bind to loopback only; nginx is the only public listener.
+Environment=JAVA_TOOL_OPTIONS=
+
+[Install]
+WantedBy=multi-user.target
