@@ -1,7 +1,6 @@
-# Build inputs/outputs (large binaries are downloaded/built, not committed)
+# Ephemeral build scratch (rebuilt by build.sh; not committed)
 /downloads/
 /dist/
 /build/
-*.zip
-*.tar.gz
-*.bin
+
+# Do NOT ignore vendor/ — prebuilt intermediates are committed to keep CI light.

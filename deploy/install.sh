@@ -6,8 +6,8 @@
 # server with fastText language detection, fronts it with an nginx TLS reverse
 # proxy, and runs it under systemd (with a non-systemd fallback).
 #
-# Language modules are pruned by default (en,de,fr,es,ca,pt) so a 2 GB VPS
-# cannot OOM by loading every dictionary. Override with --languages all.
+# Language modules default to English + Chinese so a 2 GB VPS cannot OOM by
+# loading every dictionary. Override with --languages all (needs ≥4 GB RAM).
 #
 # Run as root:  sudo ./install.sh --domain uscn2.12888888.xyz \
 #                   --cert /etc/ssl/uscn2.12888888.xyz/fullchain.pem \
@@ -24,15 +24,14 @@ KEY_PATH="/etc/ssl/uscn2.12888888.xyz/private.key"
 HTTPS_PORT="9443"          # 443/8443/8080 are occupied on this host
 LT_PORT="8081"             # loopback only
 PREFIX="/opt/languagetool"
-XMX="768m"                 # fits pruned language set (~1 GB RSS); raise with --xmx on bigger boxes
+XMX="512m"                 # en+zh RSS ~350–400 MB; raise with --xmx if you add languages
 MAX_TEXT_LENGTH="40000"
 ALLOW_ORIGIN="*"           # set to "none" to disable CORS
 SWAP_SIZE="2G"             # created if no swap is active; "none" to skip
 RUNNER="auto"              # auto | systemd | nohup
-# LanguageTool never unloads dictionaries once a language is checked. Default to
-# a small Western-European set that fits a 2 GB VPS. Use --languages all to keep
-# every module (needs ≥4 GB RAM). es/ca/pt are always retained for auto-detect.
-LANGUAGES="en,de,fr,es,ca,pt"
+# LanguageTool never unloads dictionaries once a language is checked.
+# Default: English + Chinese. es/ca/pt are stub-registered for auto-detect.
+LANGUAGES="en,zh"
 DO_APT="1"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,7 +84,7 @@ done
 
 [[ "$(id -u)" -eq 0 ]] || die "must run as root (use sudo)."
 [[ -d "${SCRIPT_DIR}/languagetool" ]] || die "bundle incomplete: ${SCRIPT_DIR}/languagetool not found."
-[[ -f "${SCRIPT_DIR}/fasttext/lid.176.bin" ]] || die "bundle incomplete: fasttext/lid.176.bin not found."
+[[ -f "${SCRIPT_DIR}/fasttext/lid.176.ftz" ]] || die "bundle incomplete: fasttext/lid.176.ftz not found."
 [[ -f "${SCRIPT_DIR}/fasttext/fasttext" ]] || die "bundle incomplete: fasttext/fasttext binary not found."
 
 # ---------------------------------------------------------------------------
@@ -109,6 +108,8 @@ log "Using Java: ${JAVA_BIN} ($("${JAVA_BIN}" -version 2>&1 | head -n1))"
 # 2. Deploy files
 # ---------------------------------------------------------------------------
 log "Deploying LanguageTool to ${PREFIX} ..."
+# Replace any prior install so pruned-away modules cannot linger on disk.
+rm -rf "${PREFIX}"
 mkdir -p "${PREFIX}"
 cp -a "${SCRIPT_DIR}/languagetool/." "${PREFIX}/"
 mkdir -p "${PREFIX}/fasttext"
@@ -122,15 +123,14 @@ else
   warn "prune-languages.sh missing; keeping all language modules (risk of OOM on small VPS)."
 fi
 
-# preferredLanguages for auto-detect: use enabled short codes (no variants).
+# preferredLanguages for auto-detect: operator languages only (no variants).
 if [[ "${LANGUAGES}" == "all" ]]; then
-  PREFERRED_LANGUAGES="en,de,fr,es,pt,ca"
+  PREFERRED_LANGUAGES="en,zh"
 else
-  PREFERRED_LANGUAGES="$(echo "${LANGUAGES}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-  # Ensure CommonWordsDetector langs are listed even if operator omitted them.
-  for c in es ca pt; do
-    [[ ",${PREFERRED_LANGUAGES}," == *",${c},"* ]] || PREFERRED_LANGUAGES="${PREFERRED_LANGUAGES},${c}"
-  done
+  PREFERRED_LANGUAGES="$(
+    echo "${LANGUAGES}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]' \
+      | tr ',' '\n' | sed 's/-.*//' | grep -v '^$' | paste -sd, -
+  )"
 fi
 
 render() { # template -> stdout, substituting placeholders

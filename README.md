@@ -4,6 +4,7 @@ Build a **self-contained `tar.gz`** that deploys the
 [LanguageTool embedded HTTP server](https://dev.languagetool.org/http-server) (v6.6)
 on a small VPS behind an **nginx TLS reverse proxy**, with **fastText** language
 detection. Target: 1 vCPU / 2 GB RAM / 20 GB disk, Debian 13, existing SSL cert.
+Default languages: **English + Chinese**.
 
 ## Get the tarball
 
@@ -23,19 +24,21 @@ The [`Build & ship tarball`](.github/workflows/release.yml) workflow builds it i
   tarball is uploaded as a downloadable build artifact (fill in `release_tag` to
   also publish a Release).
 
+CI uses committed `vendor/` intermediates (fastText binary, compressed
+`lid.176.ftz`, pruned LanguageTool tree), so the runner needs no C++ toolchain
+and no ~380 MB of upstream downloads.
+
 ### Build locally
 
-Host needs: `bash curl unzip git g++ make tar sha256sum` (+ internet).
+Host needs: `bash curl tar unzip sha256sum` (+ internet only if `vendor/` is
+incomplete). Optional for a from-scratch rebuild: `git g++ make`.
 
 ```bash
 ./build.sh
-# -> dist/languagetool-server-6.6-linux-x64.tar.gz  (~358 MB)
+# -> dist/languagetool-server-6.6-linux-x64.tar.gz
+#
+# BUILD_FULL=1 ./build.sh   # ignore vendor/, download fat LT + compile fastText
 ```
-
-`build.sh` downloads LanguageTool 6.6 (checksum-pinned) and the `lid.176.bin`
-fastText model, compiles a forward-compatible `fasttext` binary, and packages
-everything with the installer. The JRE is **not** bundled (installed via apt on
-the target).
 
 ## Deploy on the VPS (as root)
 
@@ -48,33 +51,23 @@ sudo ./install.sh \
   --key    /etc/ssl/uscn2.12888888.xyz/private.key
 ```
 
-`install.sh` apt-installs `openjdk-17-jre-headless` + `nginx`, deploys to
-`/opt/languagetool`, writes a systemd service (LanguageTool on `127.0.0.1:8081`),
-configures the nginx TLS vhost (public port **9443**, since 443/8443/8080 are
-occupied), creates a 2 GB swapfile, and health-checks the endpoint.
-
-See [`deploy/BUNDLE_README.md`](deploy/BUNDLE_README.md) for all flags and
-operations, and `./install.sh --help`.
+See [`deploy/BUNDLE_README.md`](deploy/BUNDLE_README.md) for flags and operations.
 
 ## Repo layout
 
 ```
-build.sh                 # produces the tarball
+build.sh                 # produces the tarball (prefers vendor/)
+vendor/                  # committed intermediates (keeps CI light)
 deploy/install.sh        # installer shipped inside the tarball
-deploy/uninstall.sh
-deploy/templates/        # server.properties / systemd / nginx templates
-deploy/BUNDLE_README.md  # README shipped inside the tarball
+deploy/prune-languages.sh
+deploy/templates/
 ```
 
 ## Design notes
 
-- **No n-grams**: the "confused words" data needs 4 GB+ RAM and ~15 GB disk, so
-  it is intentionally excluded to fit 2 GB. All other grammar/spelling/style
-  checks are active.
-- **Memory**: LanguageTool never unloads language dictionaries. Default install
-  keeps `en,de,fr,es,ca,pt` only (`--languages`), uses `-Xmx768m` + SerialGC,
-  systemd `MemoryMax=1400M`, `ExitOnOutOfMemoryError`, and a daily service
-  recycle so a multi-language OOM cannot freeze the host. See
-  `deploy/BUNDLE_README.md`.
-- **fastText** binary statically links libstdc++/libgcc for cross-distro
-  portability and is patched to build under modern GCC.
+- **Languages:** default `en,zh`. LanguageTool never unloads dictionaries;
+  pruning + systemd `MemoryMax` prevent OOM freezes on 2 GB RAM.
+- **Vendor intermediates:** prebuilt `fasttext`, `lid.176.ftz` (~1 MB compressed
+  model instead of 126 MB `.bin`), and a pruned LanguageTool tree so GitHub
+  Actions skips compiling and large downloads.
+- **No n-grams** (would need 4 GB+ RAM / ~15 GB disk).

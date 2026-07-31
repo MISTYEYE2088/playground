@@ -2,7 +2,7 @@
 # Rendered by install.sh -- edit /opt/languagetool/server.properties and restart the service to change.
 
 # fastText language identification (bundled). Improves auto language detection.
-fasttextModel=__LT_HOME__/fasttext/lid.176.bin
+fasttextModel=__LT_HOME__/fasttext/lid.176.ftz
 fasttextBinary=__LT_HOME__/fasttext/fasttext
 
 # Bias auto-detect toward the languages this box actually has loaded.

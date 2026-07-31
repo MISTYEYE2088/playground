@@ -7,7 +7,12 @@
 # languages causes java.lang.OutOfMemoryError and leaves the server dead.
 #
 # Usage: prune-languages.sh <lt-home> <csv-codes|all>
-#   codes are short codes: en,de,fr,es,...
+#   codes are short codes: en,zh,...
+#
+# Note: CommonWordsDetector hard-requires es/ca/pt Language objects at class
+# init. Those codes are always registered; when the operator did not request
+# them, their heavy dictionaries are stubbed down to common_words.txt so they
+# cannot OOM the heap if accidentally selected.
 #
 set -euo pipefail
 
@@ -23,8 +28,6 @@ if [[ "${WANT}" == "all" ]]; then
   exit 0
 fi
 
-# CommonWordsDetector hard-requires es/ca/pt Language objects at class init
-# (even if never checked). Always register them so auto-detect still starts.
 ALWAYS_KEEP=(es ca pt)
 
 keep_classes_for() {
@@ -89,6 +92,7 @@ KNOWN_CODES=(en de fr es ca pt nl pl it ru uk zh ja da sv el ro sk sl gl ar be b
 
 IFS=',' read -r -a RAW <<<"${WANT}"
 declare -A REQUESTED=()
+declare -A USER_REQUESTED=()
 for raw in "${RAW[@]}"; do
   code="$(echo "$raw" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
   [[ -n "$code" ]] || continue
@@ -98,6 +102,7 @@ for raw in "${RAW[@]}"; do
     continue
   fi
   REQUESTED["$code"]=1
+  USER_REQUESTED["$code"]=1
 done
 for c in "${ALWAYS_KEEP[@]}"; do REQUESTED["$c"]=1; done
 [[ ${#REQUESTED[@]} -gt 0 ]] || { echo "no valid languages left after parse" >&2; exit 1; }
@@ -110,8 +115,14 @@ for code in "${KNOWN_CODES[@]}"; do
 done
 for code in "${!REQUESTED[@]}"; do
   for cls in $(keep_classes_for "$code"); do KEEP_SIMPLE["$cls"]=1; done
-  for j in $(jars_for "$code"); do KEEP_JAR["$j"]=1; done
+  # Stub languages (ALWAYS_KEEP not requested by user) drop their heavy jars.
+  if [[ -n "${USER_REQUESTED[$code]+x}" ]]; then
+    for j in $(jars_for "$code"); do KEEP_JAR["$j"]=1; done
+  fi
 done
+# If user explicitly asked for a stub language, keep its jars (handled above).
+# Also keep jars for ALWAYS_KEEP when they were user-requested — already done.
+# When stubbing, we intentionally omit catalan/spanish/portuguese-pos-dict.
 
 PROPS="${LT_HOME}/META-INF/org/languagetool/language-module.properties"
 [[ -f "${PROPS}" ]] || { echo "missing ${PROPS}" >&2; exit 1; }
@@ -135,7 +146,7 @@ for line in lines:
 open(path, "w").write("".join(header) + "\n" + "\n".join(kept) + "\n")
 PY
 
-# Drop unused resource/rule trees (saves disk).
+# Drop unused resource/rule trees.
 for dir in resource rules; do
   base="${LT_HOME}/org/languagetool/${dir}"
   [[ -d "$base" ]] || continue
@@ -147,6 +158,22 @@ for dir in resource rules; do
       rm -rf "$d"
     fi
   done
+done
+
+# Stub ALWAYS_KEEP languages the user did not request: keep Java rule classes
+# (needed at Language class-init) + common_words.txt, drop heavy dict blobs.
+for code in "${ALWAYS_KEEP[@]}"; do
+  if [[ -n "${USER_REQUESTED[$code]+x}" ]]; then
+    continue
+  fi
+  res="${LT_HOME}/org/languagetool/resource/${code}"
+  if [[ -d "$res" ]]; then
+    find "$res" -type f \( \
+        -name '*.dict' -o -name '*.dict_data' -o -name '*.info' \
+        -o -name '*.bin' -o -name '*.ser' -o -name '*.gz' -o -name '*.zip' \
+        -o -name '*.txt' \
+      \) ! -name 'common_words.txt' -delete
+  fi
 done
 
 # Drop unused language-specific jars.
@@ -175,7 +202,12 @@ if [[ -d "${LT_HOME}/org/languagetool/language" ]]; then
   done
 fi
 
-kept_codes="$(printf '%s\n' "${!REQUESTED[@]}" | sort | paste -sd, -)"
-log "Pruned LanguageTool languages to: ${kept_codes}"
-log "(es,ca,pt are always kept so fastText auto-detect can start.)"
+kept_codes="$(printf '%s\n' "${!USER_REQUESTED[@]}" | sort | paste -sd, -)"
+stub_codes=""
+for c in "${ALWAYS_KEEP[@]}"; do
+  [[ -n "${USER_REQUESTED[$c]+x}" ]] || stub_codes+="${c},"
+done
+stub_codes="${stub_codes%,}"
+log "Pruned LanguageTool languages to: ${kept_codes:-<none>}"
+[[ -n "$stub_codes" ]] && log "Stubbed for auto-detect bootstrap: ${stub_codes} (common_words only)"
 echo "${kept_codes}" > "${LT_HOME}/ENABLED_LANGUAGES"

@@ -13,8 +13,8 @@ ExecStart=__JAVA_BIN__ -Xms128m -Xmx__XMX__ -XX:+UseSerialGC -XX:MaxMetaspaceSiz
   --config __LT_HOME__/server.properties --port __LT_PORT__ __ALLOW_ORIGIN_ARG__
 # LanguageTool never unloads language dictionaries. Cap RSS so a runaway
 # language load OOMs the service (and restarts) instead of freezing the host.
-MemoryHigh=1100M
-MemoryMax=1400M
+MemoryHigh=700M
+MemoryMax=900M
 # Daily recycle — same operational practice as languagetool.org.
 RuntimeMaxSec=86400
 Restart=always
