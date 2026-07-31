@@ -4,6 +4,11 @@ name: Build & ship tarball
 #   * Push a tag like v1.0.0  -> publishes a GitHub Release with the tarball attached.
 #   * Run manually (Actions tab) -> uploads the tarball as a downloadable build artifact,
 #     and optionally publishes a Release if you fill in "release_tag".
+#
+# Default path uses committed vendor/ intermediates (fasttext binary, lid.176.ftz,
+# pruned LanguageTool tree) so the runner needs no C++ toolchain and no ~380 MB
+# of upstream downloads. Set repository variable BUILD_FULL=1 (or pass below) to
+# rebuild from upstream sources instead.
 on:
   push:
     tags:
@@ -14,6 +19,10 @@ on:
         description: 'Optional tag to publish a Release (e.g. v1.0.0). Leave blank to only produce a build artifact.'
         required: false
         default: ''
+      build_full:
+        description: 'Set to "1" to ignore vendor/ and rebuild from upstream (needs more disk/time).'
+        required: false
+        default: '0'
 
 permissions:
   contents: write
@@ -30,21 +39,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install build tools
+      - name: Install minimal tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential unzip git curl ca-certificates file coreutils
-
-      # Cache the large downloads (LanguageTool zip + fastText model) between runs.
-      # Key is tied to build.sh so it invalidates when the pinned versions change.
-      - name: Cache downloads
-        uses: actions/cache@v4
-        with:
-          path: downloads
-          key: lt-downloads-${{ hashFiles('build.sh') }}
+          # Default (vendored) build only needs curl/tar/unzip/file.
+          # build-essential/git are pulled in only for BUILD_FULL=1.
+          pkgs="curl ca-certificates file coreutils tar unzip"
+          if [ "${{ github.event.inputs.build_full || '0' }}" = "1" ]; then
+            pkgs="$pkgs build-essential git"
+          fi
+          sudo apt-get install -y --no-install-recommends $pkgs
 
       - name: Build tarball
+        env:
+          BUILD_FULL: ${{ github.event.inputs.build_full || '0' }}
         run: bash build.sh
 
       - name: Compute checksum
@@ -55,6 +63,7 @@ jobs:
           sha256sum "$file" | tee "${file}.sha256"
           echo "file=${file}" >> "$GITHUB_OUTPUT"
           echo "name=$(basename "${file}" .tar.gz)" >> "$GITHUB_OUTPUT"
+          echo "size=$(du -h "$file" | cut -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -82,6 +91,6 @@ jobs:
           else
             gh release create "${tag}" dist/*.tar.gz dist/*.sha256 \
               --title "${tag}" \
-              --notes "LanguageTool 6.6 HTTPS server deployable (nginx TLS + fastText). See README for deploy steps." \
+              --notes "LanguageTool 6.6 HTTPS server deployable (nginx TLS + fastText, en+zh). See README for deploy steps." \
               --generate-notes
           fi

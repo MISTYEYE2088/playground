@@ -7,11 +7,18 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=__LT_HOME__
 # Runs as root by design on this low-importance instance (per operator request).
-ExecStart=__JAVA_BIN__ -Xms256m -Xmx__XMX__ -XX:+UseSerialGC -XX:MaxMetaspaceSize=192m \
+ExecStart=__JAVA_BIN__ -Xms128m -Xmx__XMX__ -XX:+UseSerialGC -XX:MaxMetaspaceSize=192m \
+  -XX:MaxDirectMemorySize=64m -XX:+ExitOnOutOfMemoryError \
   -cp languagetool-server.jar org.languagetool.server.HTTPServer \
   --config __LT_HOME__/server.properties --port __LT_PORT__ __ALLOW_ORIGIN_ARG__
-Restart=on-failure
-RestartSec=5
+# LanguageTool never unloads language dictionaries. Cap RSS so a runaway
+# language load OOMs the service (and restarts) instead of freezing the host.
+MemoryHigh=700M
+MemoryMax=900M
+# Daily recycle — same operational practice as languagetool.org.
+RuntimeMaxSec=86400
+Restart=always
+RestartSec=10
 # Bind to loopback only; nginx is the only public listener.
 Environment=JAVA_TOOL_OPTIONS=
 

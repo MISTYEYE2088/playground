@@ -2,14 +2,27 @@
 # Rendered by install.sh -- edit /opt/languagetool/server.properties and restart the service to change.
 
 # fastText language identification (bundled). Improves auto language detection.
-fasttextModel=__LT_HOME__/fasttext/lid.176.bin
+fasttextModel=__LT_HOME__/fasttext/lid.176.ftz
 fasttextBinary=__LT_HOME__/fasttext/fasttext
+
+# Bias auto-detect toward the languages this box actually has loaded.
+# (Language modules are pruned at install time; see ENABLED_LANGUAGES.)
+preferredLanguages=__PREFERRED_LANGUAGES__
 
 # Concurrency: this box has 1 vCPU, so keep it serialized.
 maxCheckThreads=1
 
-# Reject oversized requests to protect the small heap.
+# Reject oversized / runaway requests to protect the small heap.
 maxTextLength=__MAX_TEXT_LENGTH__
+maxCheckTimeMillis=30000
+maxWorkQueueSize=5
+maxErrorsPerWordRate=0.5
 
-# Small result cache to speed up repeated checks.
-cacheSize=100
+# Rate-limit anonymous clients (browser extensions / scrapers can otherwise
+# force-load every language and OOM the JVM).
+requestLimit=60
+requestLimitPeriodInSeconds=60
+
+# Small result cache; TTL so it cannot grow without bound.
+cacheSize=50
+cacheTTLSeconds=600
