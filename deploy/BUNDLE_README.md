@@ -87,6 +87,25 @@ DNS for your domain at the VPS and open the chosen HTTPS port in any firewall.
 - Raise throughput with `--xmx` / `--languages` / `--max-text-length` if you
   later move to a larger box.
 
+## Fix an existing install (OOM / full RAM)
+
+If an older install filled the box's RAM, LanguageTool has likely OOMed after
+loading too many languages. Rebuild/reinstall from a tarball that includes this
+fix, or on the VPS:
+
+```bash
+# stop the wedged JVM
+systemctl stop languagetool || kill "$(cat /opt/languagetool/lt.pid)"
+
+# from a fresh unpacked bundle that contains prune-languages.sh:
+sudo ./prune-languages.sh /opt/languagetool en,de,fr,es,ca,pt
+# copy updated server.properties + systemd unit from templates (or re-run install.sh)
+sudo ./install.sh --domain ... --cert ... --key ... --no-apt
+```
+
+Then confirm RSS stays near ~1 GB after exercising en/de/fr/es/ca/pt, and that
+unknown languages return HTTP 400 instead of being loaded.
+
 ## Uninstall
 
 ```bash
