@@ -12,6 +12,7 @@ Sized for a small VPS (1 vCPU / 2 GB RAM / 20 GB disk, Debian 13). n-gram
 languagetool-server/
 ├── install.sh              # installer (run as root)
 ├── uninstall.sh
+├── prune-languages.sh      # drops unused language modules (called by install)
 ├── templates/              # server.properties / systemd / nginx templates
 ├── languagetool/           # LanguageTool 6.6 (server jar + language models)
 ├── fasttext/
@@ -35,8 +36,9 @@ sudo ./install.sh \
 ```
 
 Defaults: public HTTPS port **9443** (443/8443/8080 assumed occupied),
-internal LanguageTool port **127.0.0.1:8081**, JVM heap **512m**, a **2 GB**
-swapfile created if none is active. Run `./install.sh --help` for all flags.
+internal LanguageTool port **127.0.0.1:8081**, JVM heap **768m**, languages
+**en,de,fr,es,ca,pt** (pruned to fit 2 GB RAM), a **2 GB** swapfile created if
+none is active. Run `./install.sh --help` for all flags.
 
 ## Verify
 
@@ -71,10 +73,19 @@ DNS for your domain at the VPS and open the chosen HTTPS port in any firewall.
 
 ## Memory notes
 
-- Heap capped with `-Xmx512m` + SerialGC + `MaxMetaspaceSize=192m` to keep the
-  resident set near the ~1 GB budget; transient spikes spill to swap.
-- Raise throughput/limits with `--xmx` and `--max-text-length` if you later move
-  to a larger box.
+- **Root cause of "full RAM / dead after a day":** LanguageTool loads each
+  language's dictionaries permanently the first time that language is checked
+  and never unloads them. With the fat 6.6 distribution and `language=auto`,
+  browsers/extensions can force-load enough languages to exhaust a 512–768 MB
+  heap (`OutOfMemoryError`), leaving the process wedged while RAM stays full.
+- **Mitigation shipped here:**
+  - Default `--languages en,de,fr,es,ca,pt` (prunes the rest at install time).
+    Override with `--languages all` only on ≥4 GB boxes.
+  - JVM `-Xmx768m` + `ExitOnOutOfMemoryError`, systemd `MemoryMax=1400M`,
+    `Restart=always`, and a daily `RuntimeMaxSec` recycle.
+  - Request rate limits / check timeouts in `server.properties`.
+- Raise throughput with `--xmx` / `--languages` / `--max-text-length` if you
+  later move to a larger box.
 
 ## Uninstall
 

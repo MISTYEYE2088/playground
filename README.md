@@ -71,7 +71,10 @@ deploy/BUNDLE_README.md  # README shipped inside the tarball
 - **No n-grams**: the "confused words" data needs 4 GB+ RAM and ~15 GB disk, so
   it is intentionally excluded to fit 2 GB. All other grammar/spelling/style
   checks are active.
-- **Memory**: JVM `-Xmx512m` + SerialGC + capped metaspace keeps the resident
-  set near ~1 GB; spikes spill to swap.
+- **Memory**: LanguageTool never unloads language dictionaries. Default install
+  keeps `en,de,fr,es,ca,pt` only (`--languages`), uses `-Xmx768m` + SerialGC,
+  systemd `MemoryMax=1400M`, `ExitOnOutOfMemoryError`, and a daily service
+  recycle so a multi-language OOM cannot freeze the host. See
+  `deploy/BUNDLE_README.md`.
 - **fastText** binary statically links libstdc++/libgcc for cross-distro
   portability and is patched to build under modern GCC.

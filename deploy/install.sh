@@ -6,6 +6,9 @@
 # server with fastText language detection, fronts it with an nginx TLS reverse
 # proxy, and runs it under systemd (with a non-systemd fallback).
 #
+# Language modules are pruned by default (en,de,fr,es,ca,pt) so a 2 GB VPS
+# cannot OOM by loading every dictionary. Override with --languages all.
+#
 # Run as root:  sudo ./install.sh --domain uscn2.12888888.xyz \
 #                   --cert /etc/ssl/uscn2.12888888.xyz/fullchain.pem \
 #                   --key  /etc/ssl/uscn2.12888888.xyz/private.key
@@ -21,11 +24,15 @@ KEY_PATH="/etc/ssl/uscn2.12888888.xyz/private.key"
 HTTPS_PORT="9443"          # 443/8443/8080 are occupied on this host
 LT_PORT="8081"             # loopback only
 PREFIX="/opt/languagetool"
-XMX="512m"                 # keep resident set within the ~1 GB budget (+ swap)
+XMX="768m"                 # fits pruned language set (~1 GB RSS); raise with --xmx on bigger boxes
 MAX_TEXT_LENGTH="40000"
 ALLOW_ORIGIN="*"           # set to "none" to disable CORS
 SWAP_SIZE="2G"             # created if no swap is active; "none" to skip
 RUNNER="auto"              # auto | systemd | nohup
+# LanguageTool never unloads dictionaries once a language is checked. Default to
+# a small Western-European set that fits a 2 GB VPS. Use --languages all to keep
+# every module (needs ≥4 GB RAM). es/ca/pt are always retained for auto-detect.
+LANGUAGES="en,de,fr,es,ca,pt"
 DO_APT="1"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,6 +49,7 @@ Flags:
   --lt-port <port>         loopback LanguageTool port(default: ${LT_PORT})
   --prefix <dir>           install dir               (default: ${PREFIX})
   --xmx <size>             JVM max heap              (default: ${XMX})
+  --languages <csv|all>    language modules to keep  (default: ${LANGUAGES})
   --max-text-length <n>    reject texts longer than n(default: ${MAX_TEXT_LENGTH})
   --allow-origin <v|none>  CORS Access-Control-Allow-Origin (default: ${ALLOW_ORIGIN})
   --swap-size <size|none>  swapfile to create if none active (default: ${SWAP_SIZE})
@@ -64,6 +72,7 @@ while [[ $# -gt 0 ]]; do
     --lt-port) LT_PORT="$2"; shift 2;;
     --prefix) PREFIX="$2"; shift 2;;
     --xmx) XMX="$2"; shift 2;;
+    --languages) LANGUAGES="$2"; shift 2;;
     --max-text-length) MAX_TEXT_LENGTH="$2"; shift 2;;
     --allow-origin) ALLOW_ORIGIN="$2"; shift 2;;
     --swap-size) SWAP_SIZE="$2"; shift 2;;
@@ -106,6 +115,24 @@ mkdir -p "${PREFIX}/fasttext"
 cp -a "${SCRIPT_DIR}/fasttext/." "${PREFIX}/fasttext/"
 chmod +x "${PREFIX}/fasttext/fasttext"
 
+# Prune language modules so a 2 GB box cannot OOM by loading every dictionary.
+if [[ -x "${SCRIPT_DIR}/prune-languages.sh" ]]; then
+  "${SCRIPT_DIR}/prune-languages.sh" "${PREFIX}" "${LANGUAGES}"
+else
+  warn "prune-languages.sh missing; keeping all language modules (risk of OOM on small VPS)."
+fi
+
+# preferredLanguages for auto-detect: use enabled short codes (no variants).
+if [[ "${LANGUAGES}" == "all" ]]; then
+  PREFERRED_LANGUAGES="en,de,fr,es,pt,ca"
+else
+  PREFERRED_LANGUAGES="$(echo "${LANGUAGES}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  # Ensure CommonWordsDetector langs are listed even if operator omitted them.
+  for c in es ca pt; do
+    [[ ",${PREFERRED_LANGUAGES}," == *",${c},"* ]] || PREFERRED_LANGUAGES="${PREFERRED_LANGUAGES},${c}"
+  done
+fi
+
 render() { # template -> stdout, substituting placeholders
   sed -e "s#__LT_HOME__#${PREFIX}#g" \
       -e "s#__JAVA_BIN__#${JAVA_BIN}#g" \
@@ -116,6 +143,7 @@ render() { # template -> stdout, substituting placeholders
       -e "s#__CERT_PATH__#${CERT_PATH}#g" \
       -e "s#__KEY_PATH__#${KEY_PATH}#g" \
       -e "s#__MAX_TEXT_LENGTH__#${MAX_TEXT_LENGTH}#g" \
+      -e "s#__PREFERRED_LANGUAGES__#${PREFERRED_LANGUAGES}#g" \
       -e "s#__ALLOW_ORIGIN_ARG__#${ALLOW_ORIGIN_ARG}#g" \
       "$1"
 }
@@ -167,19 +195,26 @@ log "Runner: ${RUNNER}"
 
 start_nohup() {
   local runscript="${PREFIX}/run-languagetool.sh"
+  # Restart loop: LanguageTool can ExitOnOutOfMemoryError; keep the service up.
   cat > "${runscript}" <<EOF
 #!/usr/bin/env bash
 cd "${PREFIX}"
-exec "${JAVA_BIN}" -Xms256m -Xmx${XMX} -XX:+UseSerialGC -XX:MaxMetaspaceSize=192m \\
-  -cp languagetool-server.jar org.languagetool.server.HTTPServer \\
-  --config "${PREFIX}/server.properties" --port ${LT_PORT} ${ALLOW_ORIGIN_ARG}
+while true; do
+  "${JAVA_BIN}" -Xms128m -Xmx${XMX} -XX:+UseSerialGC -XX:MaxMetaspaceSize=192m \\
+    -XX:MaxDirectMemorySize=64m -XX:+ExitOnOutOfMemoryError \\
+    -cp languagetool-server.jar org.languagetool.server.HTTPServer \\
+    --config "${PREFIX}/server.properties" --port ${LT_PORT} ${ALLOW_ORIGIN_ARG}
+  ec=\$?
+  echo "\$(date -u +%Y-%m-%dT%H:%M:%SZ) LanguageTool exited with \${ec}; restarting in 10s" >> "${PREFIX}/languagetool.log"
+  sleep 10
+done
 EOF
   chmod +x "${runscript}"
   if [[ -f "${PREFIX}/lt.pid" ]] && kill -0 "$(cat "${PREFIX}/lt.pid")" 2>/dev/null; then
     kill "$(cat "${PREFIX}/lt.pid")" 2>/dev/null || true
     sleep 2
   fi
-  nohup "${runscript}" > "${PREFIX}/languagetool.log" 2>&1 &
+  nohup "${runscript}" >> "${PREFIX}/languagetool.log" 2>&1 &
   echo $! > "${PREFIX}/lt.pid"
   log "Started LanguageTool (pid $(cat "${PREFIX}/lt.pid")), logs: ${PREFIX}/languagetool.log"
 }
@@ -248,6 +283,8 @@ LanguageTool HTTPS server installed.
   Backend (local) : http://127.0.0.1:${LT_PORT}/v2/check
   Install dir     : ${PREFIX}
   Runner          : ${RUNNER}
+  Languages       : ${LANGUAGES}
+  JVM heap (-Xmx) : ${XMX}
 
 Test from your workstation:
   curl -d "language=en-US" -d "text=This are a test." \\
@@ -257,5 +294,10 @@ Manage (systemd):
   systemctl status  languagetool
   systemctl restart languagetool
   journalctl -u languagetool -f
+
+Memory note:
+  LanguageTool never unloads language dictionaries. This install keeps only
+  the languages above (override with --languages). The service is MemoryMax-
+  capped and auto-restarts on OOM / once per day.
 ============================================================
 EOF
